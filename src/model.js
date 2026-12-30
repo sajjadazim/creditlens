@@ -1,4 +1,4 @@
-const VERSION='2.0'
+const VERSION='3.0'
 const thresholds=[97,94,91,88,85,82,79,76,73,70,67,64,61,57,53,49,43,37,31,21,0]
 const grade=n=>Number.isFinite(n)?'AAA AA+ AA AA- A+ A A- BBB+ BBB BBB- BB+ BB BB- B+ B B- CCC+ CCC CCC- CC C'.split(' ')[thresholds.findIndex(t=>n>=t)]||'C':'NR'
 const num=x=>Number.isFinite(x)?x:null
@@ -113,7 +113,7 @@ function screen(co,all,scope='SELSKAP',today=new Date(),accountError=''){
  if(industry==='Holding companies')return stop('Outside scope. Holding companies require an investment and group-support assessment.')
  if(!marginTarget||!supportedForms.includes(co.form))return stop('Outside scope. Standard non-financial AS, ASA and SA accounts only.')
  if(flag)return stop('Bankruptcy or winding-up indicator. Refer for individual review.')
- if(!x.end){if(accountError)return stop('No accounts in the local snapshot. Import official JSON to assess this company.')
+ if(!x.end){if(accountError)return stop('No usable accounts retrieved. Import official JSON to assess this company.')
   if(all.length)return stop('No usable accounts for the selected reporting scope.')
   if(!co.last&&co.start&&daysBetween(co.start,today)>=0&&daysBetween(co.start,today)<365)return stop('No standard accounts returned for this relatively new entity; the first annual filing may not yet be due.')
   if(co.last)return stop('Registry lists a filing year but no usable structured accounts were returned; obtain the original filing.')
@@ -154,4 +154,18 @@ function memorandum(co,v){
  const stress=x.ebit!=null&&x.cost>0?{base:div(x.ebit,x.cost),downside:div(x.ebit>0?x.ebit*.75:x.ebit-Math.abs(x.ebit)*.25,x.cost)}:null
  const summary=v.grade==='NR'?`Rating withheld: ${v.reason}`:`${co.name} has an indicative ${v.grade} financial-risk grade (${v.quality}, ${v.coverage}% weighted coverage) using ${v.industry.toLowerCase()} scorecard assumptions. ${x.end?'Latest '+(x.scope==='KONSERN'?'consolidated group':'standalone legal-entity')+' filing ends '+x.end+'. ':''}This is a screening opinion, not an agency rating or credit approval.`
  return {summary,strengths,risks,follow,trends,stress}
+}
+
+function scoreDrivers(v){
+ if(v.grade==='NR')return 'Score withheld. Resolve the filing or eligibility issue before interpreting score contributions.'
+ const gaps=v.metrics.filter(m=>m.points!=null&&m.points<100)
+ .map(m=>({name:m.label,gap:(100-m.points)*m.weight/v.coverage}))
+ .sort((a,b)=>b.gap-a.gap).slice(0,3)
+ return gaps.length?'Largest gaps from a full financial score, before grade caps and sector notches: '+gaps.map(g=>g.name+' (−'+g.gap.toFixed(1)+' pts)').join(', ')+'.':'All scored measures reached their targets.'
+}
+function sensitivity(x,loss=25,rise=10){
+ if(!Number.isFinite(x.ebit)||!(x.cost>0))return 'Unavailable. This test needs operating profit and positive finance costs.'
+ const e=x.ebit,c=x.cost,stressed=e-Math.abs(e)*loss/100
+ const head=e>c?'Operating profit could fall '+((e-c)*100/e).toFixed(1)+'% before reaching 1× cover at current costs.':e===c?'Operating profit just covers finance costs.':'Operating profit is already below finance costs.'
+ return 'EBIT / finance costs moves from '+(e/c).toFixed(2)+'× to '+(stressed/(c*(1+rise/100))).toFixed(2)+'× if EBIT falls by '+loss+'% of its absolute value and costs rise '+rise+'%. '+head+' This test excludes principal payments and leaves the grade unchanged.'
 }

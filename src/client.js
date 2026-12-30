@@ -45,7 +45,17 @@ function draw(){
  fillList('risks',[...(accountError?[accountError]:[]),...memo.risks,...v.warnings],'No specific adverse metric flagged by this limited screen; this is not a clearance.')
  fillList('trends',memo.trends,'Comparable prior-year data is not available.')
  fillList('follow',memo.follow,'Review supporting documentation before any lending decision.')
- $('stressSummary').textContent=memo.stress?'Finance-cost cover: '+display(memo.stress.base,2)+'× base; '+display(memo.stress.downside,2)+'× if operating profit deteriorates by 25% with finance costs unchanged. Illustrative only; excludes debt principal and cash flows.':'Finance-cost stress unavailable: operating profit and positive reported finance costs are needed.'
+ memo.drivers=scoreDrivers(v)
+ $('drivers').textContent=memo.drivers
+ function updateStress(){
+ const loss=+$('fall').value,rise=+$('rise').value
+ $('fallOut').textContent=loss+'%'
+ $('riseOut').textContent=rise+'%'
+ $('stressSummary').textContent=memo.scenario=sensitivity(x,loss,rise)
+ }
+ $('fall').oninput=$('rise').oninput=updateStress
+ $('fall').parentElement.parentElement.hidden=!memo.stress
+ updateStress()
  $('scoreBar').value=v.score??0
  $('coverageBar').value=v.coverage
  $('breakdown').innerHTML='<tr><th>Measure</th><th>Actual</th><th>Target</th><th>Weight</th><th>Points</th><th>Band</th></tr>'+v.metrics.map(m=>'<tr><td>'+m.label+'</td><td>'+(m.value==null?m.band:m.unit===''?(m.value?'Clear':'Flagged'):fmt(m.value)+m.unit)+'</td><td>'+(m.unit===''?'Clear':m.target+m.unit)+'</td><td>'+m.weight+'%</td><td>'+fmt(m.points)+'</td><td>'+m.band+'</td></tr>').join('')
@@ -55,7 +65,7 @@ function draw(){
  $('profileRegistry').href=registryBase+'enhetsregisteret/api/enheter/'+co.id
  $('registry').href=registryBase+'enhetsregisteret/api/enheter/'+co.id
  $('filings').href=registryBase+'regnskapsregisteret/regnskap/'+co.id
- $('stamp').textContent=stamp+' · Data source: '+sourceLabel(co.id)+''
+ $('stamp').textContent=stamp+' · Data source: '+(identityMethod.includes('Live Brønnøysund')?'Live Brønnøysund accounts':sourceLabel(co.id))
  load({company:co.name+(scope==='KONSERN'?' (group)':''),country:'NO',reg:co.id,currency:x.currency,year:x.end?.slice(0,4),age:v.metrics[7].value,label:'Brønnøysund · '+scope,url:$('filings').href,date:stamp,f:{0:x.assets,1:x.equity,4:x[v.field],5:x.profit,6:x.current,7:x.due}})
 }
 async function choose(co,method='Selected registry candidate'){
@@ -71,6 +81,7 @@ async function choose(co,method='Selected registry candidate'){
  const industryTask=(async()=>{try{if(/^\d{2}\.\d{3}$/.test(co.code))context=await api('industry/'+co.code)}catch(e){context={errors:['Industry lookup unavailable']}}})()
  await Promise.all([accountTask,industryTask])
  if(token!==serial)return
+ if(rows.length&&!imports.has(co.id)&&!db.companies[co.id])identityMethod=method+' · Live Brønnøysund accounts'
  records=rows;selected=co;industryContext=context;stamp=new Date().toISOString()
  accountError=error
  $('scope').options[0].disabled=!rows.some(y=>y.scope==='SELSKAP')&&rows.some(y=>y.scope==='KONSERN')
@@ -88,11 +99,11 @@ function clear(){
 }
 $('manual').onclick=()=>{clear();$('advanced').open=true;say('Enter financials below for the separate analyst rating.');$('company').focus()}
 $('reset').onclick=()=>{clear();$('query').value='';say('Case cleared.')}
-$('retry').onclick=()=>selected?choose(selected,identityMethod):document.querySelector('form').requestSubmit()
+$('retry').onclick=()=>selected?choose(selected,identityMethod.split(" · ")[0]):document.querySelector('form').requestSubmit()
 let pdfLibraryPromise
 function loadPdfLibrary(){if(globalThis.PDFLib)return Promise.resolve(globalThis.PDFLib);if(!pdfLibraryPromise)pdfLibraryPromise=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='./pdf-lib.min.js';script.onload=()=>globalThis.PDFLib?resolve(globalThis.PDFLib):reject(Error('PDF library failed to initialize'));script.onerror=()=>reject(Error('PDF library could not load'));document.head.append(script)}).catch(e=>{pdfLibraryPromise=null;throw e});return pdfLibraryPromise}
-$('downloadPdf').onclick=async()=>{if(!assessment||!currentMemo||!selected)return;const data=[selected,assessment,currentMemo,stamp,identityMethod,accountError],button=$('downloadPdf');button.disabled=true;button.textContent='Creating PDF…';try{button.textContent='Preparing report…';await data[1].peerTask;const bytes=await creditPdf(await loadPdfLibrary(),...data);const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));const a=document.createElement('a');a.href=url;a.download='CreditLens-'+data[0].id+'-'+(data[1].years[0]?.end||'review')+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);say('Credit report PDF downloaded.')}catch(e){say('PDF export failed. Use Print / save PDF instead. '+e.message)}finally{button.disabled=false;button.textContent='Download credit report (PDF)'}}
-$('copyReport').onclick=async()=>{if(!assessment||!currentMemo||!selected)return;const x=assessment.years[0]||{},memo=currentMemo;const body=[`CREDITLENS | ${selected.name}`,`Org. no. ${selected.id} · ${x.scope==='KONSERN'?'Consolidated':'Standalone'} · ${x.end||'No filing'}`,'COMPANY OVERVIEW',companyOverview(selected).summary,...(selected.activity?['Registered activity (Norwegian): '+selected.activity]:[]),...(selected.purpose?['Registered purpose (Norwegian): '+selected.purpose]:[]),companyOverview(selected).source,'FINANCIAL ASSESSMENT',memo.summary,'INDUSTRY COMPARISON',...industryLines(assessment.industryEvidence),assessment.peerStatus||'',...(assessment.peerRows?[peerHead,...assessment.peerRows].map(r=>r.join(' | ')):[]),...(assessment.peerRows?[peerNote,'Peer IDs: '+assessment.peerIds.join(', ')]:[]),...Object.values(industrySources),`Grade ${assessment.grade} · Coverage ${assessment.quality} (${assessment.coverage}%)`,'STRENGTHS',...memo.strengths,'RISKS',...(accountError?[accountError]:[]),...memo.risks,...assessment.warnings,'TRENDS',...memo.trends,'DILIGENCE',...memo.follow,`Source: ${$('filings').href}`].join('\n');try{await navigator.clipboard.writeText(body);say('Credit memorandum copied.')}catch{download('txt',body)}}
+$('downloadPdf').onclick=async()=>{if(!assessment||!currentMemo||!selected)return;const data=[selected,assessment,{...currentMemo},stamp,identityMethod,accountError],button=$('downloadPdf');button.disabled=true;button.textContent='Creating PDF…';try{button.textContent='Preparing report…';await data[1].peerTask;const bytes=await creditPdf(await loadPdfLibrary(),...data);const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));const a=document.createElement('a');a.href=url;a.download='CreditLens-'+data[0].id+'-'+(data[1].years[0]?.end||'review')+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);say('Credit report PDF downloaded.')}catch(e){say('PDF export failed. Use Print / save PDF instead. '+e.message)}finally{button.disabled=false;button.textContent='Download credit report (PDF)'}}
+$('copyReport').onclick=async()=>{if(!assessment||!currentMemo||!selected)return;const x=assessment.years[0]||{},memo=currentMemo;const body=[`CREDITLENS | ${selected.name}`,`Org. no. ${selected.id} · ${x.scope==='KONSERN'?'Consolidated':'Standalone'} · ${x.end||'No filing'}`,'COMPANY OVERVIEW',companyOverview(selected).summary,...(selected.activity?['Registered activity (Norwegian): '+selected.activity]:[]),...(selected.purpose?['Registered purpose (Norwegian): '+selected.purpose]:[]),companyOverview(selected).source,'FINANCIAL ASSESSMENT',memo.summary,memo.drivers,memo.scenario,identityMethod,'INDUSTRY COMPARISON',...industryLines(assessment.industryEvidence),assessment.peerStatus||'',...(assessment.peerRows?[peerHead,...assessment.peerRows].map(r=>r.join(' | ')):[]),...(assessment.peerRows?[peerNote,'Peer IDs: '+assessment.peerIds.join(', ')]:[]),...Object.values(industrySources),`Grade ${assessment.grade} · Coverage ${assessment.quality} (${assessment.coverage}%)`,'STRENGTHS',...memo.strengths,'RISKS',...(accountError?[accountError]:[]),...memo.risks,...assessment.warnings,'TRENDS',...memo.trends,'DILIGENCE',...memo.follow,`Source: ${$('filings').href}`].join('\n');try{await navigator.clipboard.writeText(body);say('Credit memorandum copied.')}catch{download('txt',body)}}
 document.querySelector('form').onsubmit=async e=>{
  e.preventDefault()
  let q=$('query').value.trim(),website=false,host=''

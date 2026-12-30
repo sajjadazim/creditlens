@@ -10,15 +10,21 @@ async function api(path){
  const hits=catalog.map(r=>r.c).filter(c=>c.id===q||searchKey(c.name).includes(term)||domain(c.website).split('.')[0]===q.toLowerCase())
  if(hits.length)return hits
  const url=registryBase+'enhetsregisteret/api/enheter'+(/^\d{9}$/.test(q)?'/'+q:'?size=50&navn='+encodeURIComponent(q))
- const r=await fetch(url,{credentials:'omit',signal:AbortSignal.timeout(12000)})
+ const r=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(12000)})
  if(!r.ok)throw Error('No snapshot match. Registry lookup unavailable.')
  const raw=await r.json()
  return (raw._embedded?.enheter|| (raw.organisasjonsnummer?[raw]:[])).map(entity).filter(c=>supportedForms.includes(c.form)&&/^\d{9}$/.test(c.id))
  }
  if(kind==='accounts'){
  const rows=imports.get(key)||db.companies[key]?.rows
- if(!rows)throw Error('Outside snapshot. Open the official accounts link, save the JSON and import it below.')
- return rows
+ if(rows)return rows
+ if(!/^\d{9}$/.test(key))throw Error('Invalid organisation number.')
+ try{
+ const res=await fetch(registryBase+'regnskapsregisteret/regnskap/'+key,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(12000)})
+ if(!res.ok)throw Error()
+ return checkedAccounts(await res.json(),key)
+ }catch{throw Error('Could not load usable registry accounts. Import the official JSON below.')}
+
  }
  if(kind==='industry')return db.sectors[key]||{errors:['Sector unavailable']}
  if(kind==='peers'){
@@ -32,14 +38,18 @@ async function api(path){
  }
  throw Error('Unsupported request')
 }
+function checkedAccounts(raw,id){
+ if(!Array.isArray(raw)||raw.some(r=>r.virksomhet?.organisasjonsnummer!==id))throw Error('Organisation number mismatch.');const rows=normalize(raw,id)
+ if(!rows.length||rows.some(r=>!/^\d{4}-\d{2}-\d{2}$/.test(r.end)||!/^\d{4}-\d{2}-\d{2}$/.test(r.start)||!/^[A-Z]{3}$/.test(r.currency)))throw Error('No valid filings for this organisation number.')
+ return rows
+}
 $('importFile').onchange=async e=>{
  const co=selected,file=e.target.files[0]
  if(!co||!file)return
  e.target.value=''
  try{
  if(file.size>5000000)throw Error('Maximum file size is 5 MB.')
- const raw=JSON.parse(await file.text());if(!Array.isArray(raw)||raw.some(r=>r.virksomhet?.organisasjonsnummer!==co.id))throw Error('Organisation number mismatch.');const rows=normalize(raw,co.id)
- if(!rows.length||rows.some(r=>!/^\d{4}-\d{2}-\d{2}$/.test(r.end)||!/^\d{4}-\d{2}-\d{2}$/.test(r.start)||!/^\w{3}$/.test(r.currency)))throw Error('No valid filings for this organisation number.')
+ const raw=JSON.parse(await file.text());const rows=checkedAccounts(raw,co.id)
  if(co!==selected)return
  imports.set(co.id,rows)
  await choose(co,'User-supplied JSON · unverified')
