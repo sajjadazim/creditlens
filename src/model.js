@@ -1,4 +1,4 @@
-const VERSION='3.0'
+const VERSION='3.1'
 const thresholds=[97,94,91,88,85,82,79,76,73,70,67,64,61,57,53,49,43,37,31,21,0]
 const grade=n=>Number.isFinite(n)?'AAA AA+ AA AA- A+ A A- BBB+ BBB BBB- BB+ BB BB- B+ B B- CCC+ CCC CCC- CC C'.split(' ')[thresholds.findIndex(t=>n>=t)]||'C':'NR'
 const num=x=>Number.isFinite(x)?x:null
@@ -122,10 +122,12 @@ function screen(co,all,scope='SELSKAP',today=new Date(),accountError=''){
  if(x.assets==null||x.assets<=0||x.equity>x.assets||x.current>x.assets||x.current<0||x.due<0||x.liabilities<0)return stop('Check balance sheet consistency; positive assets are required.')
  if(x.liabilities!=null&&x.equity!=null&&Math.abs(x.assets-x.equity-x.liabilities)>Math.max(1,Math.abs(x.assets)*0.005))return stop('Balance sheet does not reconcile within 0.5%; review the original filing.')
  if(holdingReview)return stop('Potential non-operating holding entity: no positive reported operating revenue in standalone accounts. Review investments, distributions and standalone cash access; use group scope if available.')
- if(coverage<60||metrics[0].points==null||(metrics[2].points==null&&metrics[3].points==null))return stop('Requires 60% coverage, equity ratio and either operating margin or return on assets.')
- const score=Math.round(metrics.reduce((s,m)=>s+(m.points??0)*m.weight,0)/coverage)
- const cap=x.equity<0?43:100 // negative net assets warrant severe-risk cap; heuristic, not calibrated
- return {...result,score,cap,grade:grade(Math.min(cap,score)),reason:(cap<100?'Negative equity caps the grade at CCC+. ':'')+(coverage<100?'Missing/non-applicable measures excluded and weights rescaled. ':'')+'Preliminary financial screen only. Contractual debt service and default probability are unverified.'}
+ if(coverage<75||x.equity==null||x.liabilities==null||x.current==null||x.due==null||x.ebit==null||!(x[field]>0))return stop('Requires 75% coverage, reconciled equity and liabilities, current assets and liabilities, positive revenue and EBIT data.')
+ const denominator=100-metrics.filter(m=>m.band==='N/A').reduce((n,m)=>n+m.weight,0)
+ const score=Math.round(metrics.reduce((s,m)=>s+(m.points??0)*m.weight,0)/denominator)
+ const cap=x.equity<0?43:x.cost==null||x.cost<0||coverage<85?67:coverage<95?79:100
+ const guard=(cap<100?'Grade ceiling '+grade(cap)+' for '+(x.equity<0?'negative equity':x.cost==null||x.cost<0?'unverified finance costs':'limited coverage')+'. ':'')+(denominator>coverage?'Missing measures earn no points. ':'')
+ return {...result,score,cap,guard,denominator,grade:grade(Math.min(cap,score)),reason:guard+'Indicative financial screen only.'}
 }
 // All language is derived from the exact selected filing; no unsupported business claims.
 function memorandum(co,v){
@@ -158,8 +160,8 @@ function memorandum(co,v){
 
 function scoreDrivers(v){
  if(v.grade==='NR')return 'Score withheld. Resolve the filing or eligibility issue before interpreting score contributions.'
- const gaps=v.metrics.filter(m=>m.points!=null&&m.points<100)
- .map(m=>({name:m.label,gap:(100-m.points)*m.weight/v.coverage}))
+ const gaps=v.metrics.filter(m=>m.band!=='N/A'&&(m.points??0)<100)
+ .map(m=>({name:m.label+(m.points==null?' (missing)':''),gap:(100-(m.points??0))*m.weight/(v.denominator||v.coverage)}))
  .sort((a,b)=>b.gap-a.gap).slice(0,3)
  return gaps.length?'Largest gaps from a full financial score, before grade caps and sector notches: '+gaps.map(g=>g.name+' (−'+g.gap.toFixed(1)+' pts)').join(', ')+'.':'All scored measures reached their targets.'
 }
@@ -168,4 +170,17 @@ function sensitivity(x,loss=25,rise=10){
  const e=x.ebit,c=x.cost,stressed=e-Math.abs(e)*loss/100
  const head=e>c?'Operating profit could fall '+((e-c)*100/e).toFixed(1)+'% before reaching 1× cover at current costs.':e===c?'Operating profit just covers finance costs.':'Operating profit is already below finance costs.'
  return 'EBIT / finance costs moves from '+(e/c).toFixed(2)+'× to '+(stressed/(c*(1+rise/100))).toFixed(2)+'× if EBIT falls by '+loss+'% of its absolute value and costs rise '+rise+'%. '+head+' This test excludes principal payments and leaves the grade unchanged.'
+}
+function repayment(cash,interest,principal){
+ if(![cash,interest,principal].every(Number.isFinite)||interest<0||principal<0||!Number.isFinite(interest+principal))return 'Enter available cash flow, interest and principal in the same units.'
+ const due=interest+principal
+ if(!due)return 'No scheduled payments entered. DSCR is undefined.'
+ const down=cash-.25*Math.abs(cash)
+ return 'User scenario · CFADS '+cash+' / (interest '+interest+' + principal '+principal+'). DSCR '+(cash/due).toFixed(2)+'x base, '+(down/due).toFixed(2)+'x after a 25% cash-flow shock. '+(cash<due?'Base payments exceed cash flow.':down<due?'Stress produces a shortfall.':'Both cases cover scheduled payments.')+' No grade impact.'
+}
+function repaymentScreen(x){
+ if(!x.end)return 'No usable annual filing.'
+ const cover=div(x.ebit,x.cost),wc=x.current!=null&&x.due!=null?money(x.current-x.due,x.currency):'unknown'
+ const base=cover==null?'Finance-cost cover unavailable':('EBIT covers finance costs '+display(cover,2)+'x, falling to '+display(cover-.25*Math.abs(cover),2)+'x under stress')
+ return base+'. Working capital '+wc+'. '+(cover!=null&&cover<1?'Operating earnings fall short of finance costs. ':'')+'Cash flow and scheduled principal require separate verification.'
 }

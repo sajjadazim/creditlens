@@ -9,6 +9,7 @@ const registryBase='https://data.brreg.no/'
 function draw(){
  const co=selected,scope=$('scope').value
  const v=assessment=industryAssessment(co,screen(co,records,scope,new Date(),accountError),industryContext),x=v.years[0]||{},ie=v.industryEvidence
+ compareScopes(co,v,scope,x)
  v.peerTask=loadPeers(co,v,x)
  $('answer').hidden=false
  $('revert').hidden=!imports.has(co.id)
@@ -103,7 +104,7 @@ $('retry').onclick=()=>selected?choose(selected,identityMethod.split(" · ")[0])
 let pdfLibraryPromise
 function loadPdfLibrary(){if(globalThis.PDFLib)return Promise.resolve(globalThis.PDFLib);if(!pdfLibraryPromise)pdfLibraryPromise=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='./pdf-lib.min.js';script.onload=()=>globalThis.PDFLib?resolve(globalThis.PDFLib):reject(Error('PDF library failed to initialize'));script.onerror=()=>reject(Error('PDF library could not load'));document.head.append(script)}).catch(e=>{pdfLibraryPromise=null;throw e});return pdfLibraryPromise}
 $('downloadPdf').onclick=async()=>{if(!assessment||!currentMemo||!selected)return;const data=[selected,assessment,{...currentMemo},stamp,identityMethod,accountError],button=$('downloadPdf');button.disabled=true;button.textContent='Creating PDF…';try{button.textContent='Preparing report…';await data[1].peerTask;const bytes=await creditPdf(await loadPdfLibrary(),...data);const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));const a=document.createElement('a');a.href=url;a.download='CreditLens-'+data[0].id+'-'+(data[1].years[0]?.end||'review')+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);say('Credit report PDF downloaded.')}catch(e){say('PDF export failed. Use Print / save PDF instead. '+e.message)}finally{button.disabled=false;button.textContent='Download credit report (PDF)'}}
-$('copyReport').onclick=async()=>{if(!assessment||!currentMemo||!selected)return;const x=assessment.years[0]||{},memo=currentMemo;const body=[`CREDITLENS | ${selected.name}`,`Org. no. ${selected.id} · ${x.scope==='KONSERN'?'Consolidated':'Standalone'} · ${x.end||'No filing'}`,'COMPANY OVERVIEW',companyOverview(selected).summary,...(selected.activity?['Registered activity (Norwegian): '+selected.activity]:[]),...(selected.purpose?['Registered purpose (Norwegian): '+selected.purpose]:[]),companyOverview(selected).source,'FINANCIAL ASSESSMENT',memo.summary,memo.drivers,memo.scenario,identityMethod,'INDUSTRY COMPARISON',...industryLines(assessment.industryEvidence),assessment.peerStatus||'',...(assessment.peerRows?[peerHead,...assessment.peerRows].map(r=>r.join(' | ')):[]),...(assessment.peerRows?[peerNote,'Peer IDs: '+assessment.peerIds.join(', ')]:[]),...Object.values(industrySources),`Grade ${assessment.grade} · Coverage ${assessment.quality} (${assessment.coverage}%)`,'STRENGTHS',...memo.strengths,'RISKS',...(accountError?[accountError]:[]),...memo.risks,...assessment.warnings,'TRENDS',...memo.trends,'DILIGENCE',...memo.follow,`Source: ${$('filings').href}`].join('\n');try{await navigator.clipboard.writeText(body);say('Credit memorandum copied.')}catch{download('txt',body)}}
+$('copyReport').onclick=async()=>{if(!assessment||!currentMemo||!selected)return;const x=assessment.years[0]||{},memo=currentMemo;const body=[`CREDITLENS | ${selected.name}`,`Org. no. ${selected.id} · ${x.scope==='KONSERN'?'Consolidated':'Standalone'} · ${x.end||'No filing'}`,'COMPANY OVERVIEW',companyOverview(selected).summary,...(selected.activity?['Registered activity (Norwegian): '+selected.activity]:[]),...(selected.purpose?['Registered purpose (Norwegian): '+selected.purpose]:[]),companyOverview(selected).source,'FINANCIAL ASSESSMENT',memo.summary,memo.drivers,memo.scenario,identityMethod,assessment.scopeLine,assessment.cashNote,assessment.scenario||'','INDUSTRY COMPARISON',...industryLines(assessment.industryEvidence),assessment.peerStatus||'',...(assessment.peerRows?[peerHead,...assessment.peerRows].map(r=>r.join(' | ')):[]),...(assessment.peerRows?[peerNote,'Peer IDs: '+assessment.peerIds.join(', ')]:[]),...Object.values(industrySources),`Grade ${assessment.grade} · Coverage ${assessment.quality} (${assessment.coverage}%)`,'STRENGTHS',...memo.strengths,'RISKS',...(accountError?[accountError]:[]),...memo.risks,...assessment.warnings,'TRENDS',...memo.trends,'DILIGENCE',...memo.follow,`Source: ${$('filings').href}`].join('\n');try{await navigator.clipboard.writeText(body);say('Credit memorandum copied.')}catch{download('txt',body)}}
 document.querySelector('form').onsubmit=async e=>{
  e.preventDefault()
  let q=$('query').value.trim(),website=false,host=''
@@ -152,12 +153,30 @@ async function loadPeers(co,v,x){
  try{
  const data=await api('peers/'+[co.code,co.id,x.scope,x.end].join('/'))
  if(assessment!==v)return
- const rows=data.rows.filter(r=>r.start===x.start)
- v.peerStatus=co.code+' · '+x.end+' · '+rows.length+' comparable filings'+(data.failed?' · '+data.failed+' lookups failed':'')+(rows.length<5?' · Too few for percentiles':'')
+ const pool=data.rows.filter(r=>r.start===x.start)
+ const similar=pool.filter(r=>r.currency===x.currency&&['income','assets'].every(k=>x[k]>0&&r[k]>=x[k]/4&&r[k]<=x[k]*4))
+ const rows=similar.length>=5?similar:pool
+ v.peerStatus=co.code+' · '+x.end+' · '+rows.length+(similar.length>=5?' size-matched filings':' industry filings ('+similar.length+' size matches)')+(data.failed?' · '+data.failed+' lookups failed':'')+(rows.length<5?' · Too few for percentiles':'')
  v.peerRows=peerTable(x,rows)
  v.peerIds=rows.map(r=>r.id)
  $('peerGrid').innerHTML=researchTable(peerHead,v.peerRows)
  $('peerFiles').innerHTML=rows.length?'<summary>Review peer filings ('+rows.length+')</summary>'+rows.map(r=>'<p><a target="_blank" rel="noopener" href="'+registryBase+'regnskapsregisteret/regnskap/'+r.id+'">'+esc(r.name)+' · '+r.id+'</a></p>').join(''):''
  }catch{v.peerStatus='Peer lookup unavailable. The financial grade is unchanged.'}
  if(assessment===v)$('peerStatus').textContent=v.peerStatus
+}
+function compareScopes(co,v,scope,x){
+ const both=['SELSKAP','KONSERN'].map(s=>s===scope?v:industryAssessment(co,screen(co,records,s,new Date(),accountError),industryContext))
+ const [a,b]=both
+ const labels=['Standalone','Group']
+ const available=both.map(t=>t.years[0]?.end)
+ const diff=industryBands.indexOf(a.grade)-industryBands.indexOf(b.grade)
+ const note=!available.every(Boolean)?'Only available filings can be compared.':available[0]!==available[1]?'Different financial year ends. Compare with caution.':both.some(t=>t.grade==='NR')?'One or both grades withheld.':diff?'Group screens '+Math.abs(diff)+' notch'+(Math.abs(diff)>1?'es':'')+(diff>0?' higher.':' lower.'):'Same grade in both scopes.'
+ v.scopeLine=both.map((t,i)=>labels[i]+' '+(available[i]?t.grade+' ('+available[i]+')':'unavailable')).join(' / ')+'. '+note+' No group support assumed.'
+ $('scopeCompare').innerHTML=both.map((t,i)=>'<div class="'+(v===t?'chosen':'')+'"><small>'+labels[i]+(v===t?' · selected':'')+'</small><strong>'+(available[i]?t.grade:'—')+'</strong><small>'+(available[i]||'No filing')+'</small></div>').join('')
+ $('scopeExplain').textContent=note+' Check which entity owes the debt. Group support requires evidence of an enforceable guarantee.'
+ $('cashNote').textContent=v.cashNote=repaymentScreen(x)
+ const fields=['cfads','interestDue','principalDue'].map(id=>$(id))
+ const update=()=>{$('cashResult').textContent=v.scenario=repayment(...fields.map(f=>f.valueAsNumber))}
+ for(const f of fields){f.value='';f.oninput=update}
+ $('cashResult').textContent='Enter all three figures to calculate DSCR. Inputs reset when changing scope or company.'
 }

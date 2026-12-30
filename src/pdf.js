@@ -43,6 +43,7 @@ async function creditPdf(lib,co,v,memo,stamp,identityMethod,accountError=''){
  bulletList('Further underwriting',memo.follow,'Review supporting documentation before any lending decision.')
  if(x.end){
  newPage('02 / Financial analysis')
+ paragraph(v.scopeLine,{size:9,bold:true,gap:5})
  const scale=reportingScale(v.years)
  paragraph(co.name+'  |  '+scope,{size:14,bold:true,gap:2});paragraph('Historical figures in '+scale.label.toLowerCase()+' of each reported currency. No FX translation. — indicates missing, not zero.',{size:9,color:muted,gap:9})
  const years=v.years||[],columnsCount=years.length||1
@@ -63,10 +64,12 @@ async function creditPdf(lib,co,v,memo,stamp,identityMethod,accountError=''){
  for(const l of industryLines(e))paragraph(l,{size:8.5,leading:10.2,gap:1.5})
  paragraph('SSB StatBank: 14792 ratios; 14728 bankruptcies; 14966 market; 13756 survival. CC BY 4.0. Retrieved '+(e.fetched||'unavailable')+'.',{size:8.4,color:muted,gap:4})
  }
- if(v.peerStatus){
+ if(v.peerStatus||v.scenario){
  newPage('03 / Peer analysis')
  paragraph(co.name,{size:17,bold:true,leading:20})
- paragraph(scope+'  |  '+v.peerStatus,{size:10,color:green,gap:12})
+ paragraph(scope+'  |  '+(v.peerStatus||'Peer analysis unavailable'),{size:10,color:green,gap:12})
+ paragraph(v.cashNote,{size:9,gap:4})
+ if(v.scenario)paragraph(v.scenario,{size:9,gap:5})
  if(v.peerRows){
  const pw=[135,70,69,69,69,66,content-478]
  rowCells(peerHead,pw,{head:true,h:21})

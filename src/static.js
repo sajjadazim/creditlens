@@ -32,7 +32,7 @@ async function api(path){
  for(const {c,rows:files} of catalog){
  if(c.id===id||c.code!==key)continue
  const x=files.find(f=>f.end===end&&f.scope===scope)
- if(x&&annual(x)&&!x.closed&&x.assets>0&&x.income>0)rows.push({id:c.id,name:c.name,start:x.start,values:peerRatios(x)})
+ if(x&&annual(x)&&!x.closed&&x.assets>0&&x.income>0)rows.push({id:c.id,name:c.name,start:x.start,currency:x.currency,assets:x.assets,income:x.income,values:peerRatios(x)})
  }
  return {rows,failed:0}
  }

@@ -28,7 +28,7 @@ function industryAssessment(co,base,data){
    scoring[m.i]={...scoring[m.i],target:ref,points,band:grade(points)}
    m.adjustedReference=ref
   }
-  v.score=Math.round(scoring.reduce((s,m)=>s+(m.points??0)*m.weight,0)/base.coverage)
+  v.score=Math.round(scoring.reduce((s,m)=>s+(m.points??0)*m.weight,0)/base.denominator)
   v.metrics=scoring
   v.grade=grade(Math.min(base.cap??100,v.score))
  }
@@ -57,7 +57,7 @@ function industryAssessment(co,base,data){
  if(r&&year&&year!==r.year)reasons.unshift('Benchmark reporting year differs from the company filing.')
  const result={sector:sectorName,section:data?.section,ratios:r,metrics,market:data?.market,survival:data?.survival,bankruptcies:q,errors:data?.errors||[],fetched:data?.fetched,reasons,use,financialGrade,financialScore,notch,baseGrade:base.grade,finalGrade:v.grade}
  v.industryEvidence=result
- if(v.grade!=='NR')v.reason=(base.cap<100?'Negative equity cap maintained. ':'')+(base.coverage<100?'Missing/non-applicable measures excluded. ':'')+(use?'Industry-aware financial score: '+financialScore+' / 100; original '+base.score+' / 100. ':'Original financial-risk score retained. ')+(notch?'Industry-cycle downside: one notch. ':'No industry-cycle notch. ')+'Preliminary financial screen only; not calibrated or approved credit.'
+ if(v.grade!=='NR')v.reason=base.guard+(use?'Industry-aware financial score: '+financialScore+' / 100; original '+base.score+' / 100. ':'Original financial-risk score retained. ')+(notch?'Industry-cycle downside: one notch. ':'No industry-cycle notch. ')+'Preliminary financial screen only; not calibrated or approved credit.'
  return v
 }
 function industryLines(e){
@@ -77,15 +77,17 @@ function industryLines(e){
 
 // Frozen FY2025 consolidated screens. Positive gaps indicate conservative scores.
 const agencyChecks=[
+ ['Avinor','985198292',78,'A+','Dec 2026 check','https://om.avinor.no/en/Investor/rating/'],
+ ['Aker BP','989795848',70,'BBB','FY2025 report','https://akerbp.com/wp-content/uploads/2026/03/akerbp-annual-report-2025.pdf#page=26'],
  ['Equinor','923609016',79,'AA-','Sep 2026','https://www.equinor.com/investors/debt-and-credit'],
  ['Telenor','982463718',73,'A-','Jun 2026','https://www.telenor.com/investors/debt-financing/credit-ratings/sp-credit-rating-history/'],
  ['Norsk Hydro','914778271',87,'BBB','Investor Day 2026','https://www.hydro.com/globalassets/06-investors/reports-and-presentations/capital-markets-day/investor-day-2026/nhy-investor-day-2026.pdf#page=31']
 ].map(([name,id,score,rating,date,url])=>({name,id,score,rating,date,url,model:grade(score),gap:industryBands.indexOf(grade(score))-industryBands.indexOf(rating)}))
 const avgAbs=values=>values.reduce((sum,n)=>sum+Math.abs(n),0)/values.length
 const gaps=agencyChecks.map(a=>a.gap)
-const validationText='FY2025 group accounts vs 2026 S&P long-term ratings. Mean absolute gap '+avgAbs(gaps).toFixed(1)+' notches. Positive gaps mean CreditLens rates lower. Equinor includes one notch of state support in its agency rating.'
-const trialError=avgAbs(gaps.map((gap,i)=>gap-Math.round(gaps.filter((_,j)=>j!==i).reduce((a,b)=>a+b)/2)))
-const trialText='A common shift fitted on two issuers and tested on the third averaged '+trialError.toFixed(1)+' notches of error across three tests. No shift applied. Three large issuers cannot establish accuracy for private companies or default risk.'
+const validationText='FY2025 group accounts vs published S&P long-term ratings. Mean absolute gap '+avgAbs(gaps).toFixed(1)+' notches. Positive gaps mean CreditLens rates lower. Equinor includes one notch of state support in its agency rating.'
+const trialError=avgAbs(gaps.map((gap,i)=>gap-Math.round(gaps.filter((_,j)=>j!==i).reduce((a,b)=>a+b)/(gaps.length-1))))
+const trialText='A common shift fitted on four issuers and tested on the fifth averaged '+trialError.toFixed(1)+' notches of error across five tests. No shift applied. Five large issuers cannot establish accuracy for private companies or default risk.'
 function distribution(values,actual){
  const a=values.filter(Number.isFinite).sort((a,b)=>a-b),n=a.length
  const q=p=>{const t=(n-1)*p,i=Math.floor(t);return a[i]+(a[Math.ceil(t)]-a[i])*(t-i)}
@@ -100,4 +102,4 @@ function peerTable(x,rows){
  })
 }
 const peerHead=['Measure','Subject','P25','Median','P75','Rank','N']
-const peerNote='Brønnøysund register sample, not the full sector. Same primary activity, scope and annual period. All eligible snapshot peers. Coverage is selective and may be biased. Ratios need five valid peers. Quartiles use linear interpolation. Rank counts half of ties. No grade impact.'
+const peerNote='Brønnøysund register sample, not the full sector. Same primary activity, scope and annual period. Prefer same-currency peers with revenue and assets each within 0.25–4x the subject. Below five, use the broader industry sample. Coverage is selective and may be biased. Ratios need five valid peers. Quartiles use linear interpolation. Rank counts half of ties. No grade impact.'
